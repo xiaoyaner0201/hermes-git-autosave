@@ -1,0 +1,54 @@
+name: check
+# Required check for pull requests: the main branch ruleset requires the `check` job (GitHub Actions).
+# Lint and tests on Linux and macOS (Windows is unsupported); `check` aggregates the matrix.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: Python ${{ matrix.python }} / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fixed images instead of *-latest so a runner image bump cannot silently change the test platform.
+        os: [ubuntu-24.04, macos-15]
+        python: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: hermes-git-autosave
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: hermes-git-autosave
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m ruff check .
+      - run: python -m pytest -q
+
+  check:
+    name: check
+    # Aggregator: the ruleset requires only this job. `always()` plus the result test makes a failed,
+    # cancelled or skipped dependency fail the gate instead of passing silently.
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every required job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          python3 -c 'import json, os, sys; r = json.loads(os.environ["RESULTS"]); sys.exit(0 if r and all(x == "success" for x in r) else 1)'
